@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+option java_package = "org.example.auth.grpc";
+option java_multiple_files = true;
+option java_outer_classname = "AuthProto";
+
+service Auth {
+  rpc Register(RegisterRequest) returns (JwtResponse);
+  rpc Authenticate(AuthRequest) returns (JwtResponse);
+  rpc AuthenticateWithGoogle(GoogleAuthRequest) returns (JwtResponse);
+  rpc GetJwks(JwksRequest) returns (JwksResponse);
+  rpc RefreshAccessToken(TokenRequest) returns (JwtResponse);
+  rpc ChangePassword(ChangePasswordRequest) returns (Empty);
+  rpc ResetPassword(ResetPasswordRequest) returns (Empty);
+  rpc ConfirmResetPassword(ConfirmResetPasswordRequest) returns (Empty);
+}
+
+message RegisterRequest {
+  string email = 1;
+  string password = 2;
+  string name = 3;
+  string surname = 4;
+  string phone = 5;
+}
+
+message AuthRequest {
+  string email = 1;
+  string password = 2;
+}
+
+message GoogleAuthRequest {
+  string googleId = 1;
+  string email = 2;
+  string name = 3;
+  string surname = 4;
+  string picture = 5;
+}
+
+message JwtResponse {
+  string accessToken = 1;
+  string refreshToken = 2;
+}
+
+message TokenRequest {
+  string token = 1;
+}
+
+message JwksRequest {}
+
+message JwksResponse {
+  // RFC 7517 JSON: {"keys":[...]}
+  string jwksJson = 1;
+  string version = 2;
+}
+
+message ChangePasswordRequest {
+  string userId = 1;
+  string oldPassword = 2;
+  string newPassword = 3;
+}
+
+message ResetPasswordRequest {
+  string email = 1;
+}
+
+message ConfirmResetPasswordRequest {
+  string resetCode = 1;
+  string newPassword = 2;
+}
+
+message Empty {}

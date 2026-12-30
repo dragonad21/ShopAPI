@@ -1,0 +1,247 @@
+services:
+  nginx:
+    image: nginx:alpine
+    container_name: nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./nginx/www:/usr/share/nginx/html:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    depends_on:
+      - backend
+      - auth-service
+      - pgadmin
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./ShopAPIService
+      dockerfile: Dockerfile
+    image: shop-backend:latest
+    container_name: backend
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SERVER_PORT=8080
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+    depends_on:
+      shop-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  backend-ro-1:
+    build:
+      context: ./ShopAPIService
+      dockerfile: Dockerfile
+    image: shop-backend:latest
+    container_name: backend-ro-1
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker-ro
+      - SERVER_PORT=8081
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+    depends_on:
+      shop-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  backend-ro-2:
+    build:
+      context: ./ShopAPIService
+      dockerfile: Dockerfile
+    image: shop-backend:latest
+    container_name: backend-ro-2
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker-ro
+      - SERVER_PORT=8082
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+    depends_on:
+      shop-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  auth-service:
+    build:
+      context: ./AuthService
+      dockerfile: Dockerfile
+    image: auth-service:latest
+    container_name: auth-service
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+    volumes:
+      - ./secrets:/run/secrets:ro
+    depends_on:
+      auth-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  shop-db:
+    image: postgres:17
+    container_name: shop-db
+    environment:
+      POSTGRES_DB: shop_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - shop_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d shop_db" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
+  auth-db:
+    image: postgres:17
+    container_name: auth-db
+    environment:
+      POSTGRES_DB: auth_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - auth_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d auth_db" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
+  photo-db:
+    image: postgres:17
+    container_name: photo-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    volumes:
+      - photo_pgdata:/var/lib/postgresql/data
+      - ./PhotoService/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@admin.com
+      PGADMIN_DEFAULT_PASSWORD: admin123
+      PGADMIN_CONFIG_BASE_PATH: "'/admin'"
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: 'False'
+      PGADMIN_DISABLE_POSTFIX: 'True'
+    volumes:
+      - ./pgadmin/config_local.py:/pgadmin4/config_local.py:ro
+    depends_on:
+      shop-db:
+        condition: service_healthy
+      auth-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  kafka:
+    image: apache/kafka:latest
+    container_name: kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  redis:
+    image: redis:latest
+    container_name: redis
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  event-generator:
+    build:
+      context: ./EventGeneratorService
+      dockerfile: Dockerfile
+    container_name: event-generator
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: product-updates
+      DB_HOST: shop-db
+      DB_PORT: 5432
+      DB_NAME: shop_db
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_PRODUCTS_TABLE: product
+    depends_on:
+      shop-db:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
+  photo-service:
+    build:
+      context: ./PhotoService
+      dockerfile: Dockerfile
+    container_name: photo-service
+    environment:
+      - GRPC_PORT=9090
+      - PHOTO_DB_0_DSN=postgresql+asyncpg://postgres:postgres@photo-db:5432/photos_0
+      - PHOTO_DB_1_DSN=postgresql+asyncpg://postgres:postgres@photo-db:5432/photos_1
+      - PHOTO_DB_2_DSN=postgresql+asyncpg://postgres:postgres@photo-db:5432/photos_2
+      - PHOTO_DB_3_DSN=postgresql+asyncpg://postgres:postgres@photo-db:5432/photos_3
+    depends_on:
+      photo-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  shop_pgdata:
+  auth_pgdata:
+  kafka_data:
+  redis_data:
+  photo_pgdata:
